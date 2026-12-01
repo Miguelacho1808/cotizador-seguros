@@ -1,3 +1,4 @@
+import { getBeneficioIconConfig, normalizarNombreCatalogo } from "../components/beneficiosIcons";
 import { opcionesMonto, useMontosCatalogo } from "../lib/montosCatalogo";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -56,6 +57,7 @@ export default function PlanEditor() {
   const [flags, setFlags] = useState({ recomendado: false, mas_vendido: false, activo: true });
   const [cfg, setCfg] = useState<Record<string, CfgAddon>>({});
   const [ben, setBen] = useState<Record<string, string>>({});
+  const [benGuardado, setBenGuardado] = useState<Record<string, string>>({});
   const [ocultos, setOcultos] = useState<Record<string, boolean>>({});
   const [colsIds, setColsIds] = useState<string[]>([]);
 
@@ -65,6 +67,8 @@ export default function PlanEditor() {
   const [msgGlobal, setMsgGlobal] = useState<Mensaje | null>(null);
   const [filtroMonto, setFiltroMonto] = useState("");
   const [nueva, setNueva] = useState(false);
+  const [crearBenOpen, setCrearBenOpen] = useState(false);
+  const [nuevoBenNombre, setNuevoBenNombre] = useState("");
 
   const cargar = useCallback(async () => {
     const [p, ad, pa, bn, pb, tf] = await Promise.all([
@@ -130,6 +134,7 @@ export default function PlanEditor() {
       ocul[b.beneficio_id] = b.oculto;
     }
     setBen(estados);
+    setBenGuardado(estados);
     setOcultos(ocul);
 
     // Columnas de add-ons en la tabla de tarifas: solo los habilitados en el plan
@@ -255,14 +260,25 @@ export default function PlanEditor() {
     setMsgAddons({ tipo: "ok", texto: "Guardado." });
   };
 
-  // Los beneficios son propios de cada plan: un beneficio "está" en el plan si tiene fila en plan_beneficios.
+  // Los beneficios provienen del catálogo global (Configuración > Beneficios) y se configuran por plan en plan_beneficios.
   const delPlan = beneficios.filter((b) => b.id in ben);
   const visiblesPlan = delPlan.filter((b) => !ocultos[b.id]);
   const ocultosPlan = delPlan.filter((b) => ocultos[b.id]);
   const disponibles = beneficios.filter((b) => !(b.id in ben));
+  const hayCambiosBen = delPlan.some((b) => (ben[b.id] ?? "incluido") !== (benGuardado[b.id] ?? "incluido"));
+
+  const ciclarEstadoBeneficio = (beneficioId: string) => {
+    const actual = ben[beneficioId] ?? "incluido";
+    const siguiente = actual === "incluido" ? "opcional" : actual === "opcional" ? "no_ofrecido" : "incluido";
+    setBen({ ...ben, [beneficioId]: siguiente });
+  };
 
   const guardarBeneficios = async () => {
     setMsgBen(null);
+    if (delPlan.length === 0) {
+      setMsgBen({ tipo: "ok", texto: "Sin beneficios por guardar." });
+      return;
+    }
     const filas = delPlan.map((b) => ({
       plan_id: id,
       beneficio_id: b.id,
@@ -270,30 +286,16 @@ export default function PlanEditor() {
       oculto: Boolean(ocultos[b.id]),
     }));
     const r = await supabase.from("plan_beneficios").upsert(filas, { onConflict: "plan_id,beneficio_id" });
-    setMsgBen(r.error ? { tipo: "error", texto: r.error.message } : { tipo: "ok", texto: "Guardado." });
+    if (r.error) {
+      setMsgBen({ tipo: "error", texto: r.error.message });
+    } else {
+      setBenGuardado({ ...ben });
+      setMsgBen({ tipo: "ok", texto: "Beneficios guardados." });
+    }
   };
 
-  const agregarBeneficio = async () => {
+  const vincularBeneficioCatalogo = async (b: { id: string; nombre: string }) => {
     setMsgBen(null);
-    const sugeridos = disponibles.length > 0 ? `\n\nYa existen (no usados en este plan): ${disponibles.map((x) => x.nombre).join(", ")}` : "";
-    const nombre = window.prompt(`Nombre del beneficio para ESTE plan (ej. Telemedicina)${sugeridos}`)?.trim();
-    if (!nombre) return;
-    const existente = beneficios.find((x) => x.nombre.toLowerCase() === nombre.toLowerCase());
-    if (existente && existente.id in ben) {
-      setMsgBen({ tipo: "error", texto: `"${existente.nombre}" ya está en este plan.` });
-      return;
-    }
-    let b = existente;
-    if (!b) {
-      const orden = Math.max(0, ...beneficios.map((x) => x.orden ?? 0)) + 1;
-      const nuevo = await supabase.from("beneficios").insert({ nombre, orden }).select("id,nombre,orden,activo").single();
-      if (nuevo.error) {
-        setMsgBen({ tipo: "error", texto: nuevo.error.message });
-        return;
-      }
-      b = nuevo.data as { id: string; nombre: string; orden: number; activo: boolean };
-      setBeneficios([...beneficios, b]);
-    }
     const r = await supabase
       .from("plan_beneficios")
       .upsert({ plan_id: id, beneficio_id: b.id, estado: "incluido", oculto: false }, { onConflict: "plan_id,beneficio_id" });
@@ -302,8 +304,59 @@ export default function PlanEditor() {
       return;
     }
     setBen({ ...ben, [b.id]: "incluido" });
+    setBenGuardado({ ...benGuardado, [b.id]: "incluido" });
     setOcultos({ ...ocultos, [b.id]: false });
-    setMsgBen({ tipo: "ok", texto: `"${b.nombre}" agregado solo a este plan (Incluido).` });
+    setMsgBen({ tipo: "ok", texto: `"${b.nombre}" agregado a este plan desde el catálogo.` });
+  };
+
+  const nuevoBenNormalizado = normalizarNombreCatalogo(nuevoBenNombre);
+  const coincidenciaCatalogo = nuevoBenNormalizado
+    ? beneficios.find((x) => normalizarNombreCatalogo(x.nombre) === nuevoBenNormalizado)
+    : undefined;
+
+  const crearYAgregarBeneficio = async () => {
+    setMsgBen(null);
+    const nombreLimpio = nuevoBenNombre.trim().replace(/\s+/g, " ");
+    if (!nombreLimpio) return;
+
+    if (coincidenciaCatalogo) {
+      if (coincidenciaCatalogo.id in ben) {
+        if (ocultos[coincidenciaCatalogo.id]) {
+          await ocultarBeneficio(coincidenciaCatalogo, false);
+          setNuevoBenNombre("");
+          setCrearBenOpen(false);
+          return;
+        }
+        setMsgBen({ tipo: "error", texto: `"${coincidenciaCatalogo.nombre}" ya existe en el catálogo y está activo en este plan.` });
+        return;
+      }
+      await vincularBeneficioCatalogo(coincidenciaCatalogo);
+      setNuevoBenNombre("");
+      setCrearBenOpen(false);
+      return;
+    }
+
+    const orden = Math.max(0, ...beneficios.map((x) => x.orden ?? 0)) + 1;
+    const nuevo = await supabase.from("beneficios").insert({ nombre: nombreLimpio, orden }).select("id,nombre,orden,activo").single();
+    if (nuevo.error) {
+      setMsgBen({ tipo: "error", texto: nuevo.error.message });
+      return;
+    }
+    const b = nuevo.data as { id: string; nombre: string; orden: number; activo: boolean };
+    setBeneficios([...beneficios, b]);
+    const r = await supabase
+      .from("plan_beneficios")
+      .upsert({ plan_id: id, beneficio_id: b.id, estado: "incluido", oculto: false }, { onConflict: "plan_id,beneficio_id" });
+    if (r.error) {
+      setMsgBen({ tipo: "error", texto: r.error.message });
+      return;
+    }
+    setBen({ ...ben, [b.id]: "incluido" });
+    setBenGuardado({ ...benGuardado, [b.id]: "incluido" });
+    setOcultos({ ...ocultos, [b.id]: false });
+    setNuevoBenNombre("");
+    setCrearBenOpen(false);
+    setMsgBen({ tipo: "ok", texto: `"${b.nombre}" creado en el Catálogo de Beneficios y agregado a este plan.` });
   };
 
   const ocultarBeneficio = async (b: { id: string; nombre: string }, oculto: boolean) => {
@@ -317,14 +370,14 @@ export default function PlanEditor() {
     setMsgBen({
       tipo: "ok",
       texto: oculto
-        ? `"${b.nombre}" oculto solo en este plan: no sale en su PDF ni en su enlace. Los demás planes no cambian.`
+        ? `"${b.nombre}" oculto solo en este plan: no sale en su PDF ni en su enlace.`
         : `"${b.nombre}" se muestra de nuevo en este plan.`,
     });
   };
 
   const eliminarBeneficio = async (b: { id: string; nombre: string }) => {
     const ok = window.confirm(
-      `Vas a quitar "${b.nombre}" de ESTE plan. Los demás planes no cambian. Si solo quieres dejar de mostrarlo, usa "Ocultar". ¿Quitar?`,
+      `¿Quitar "${b.nombre}" de ESTE plan? Seguirá disponible en el Catálogo de Beneficios y en los demás planes.`,
     );
     if (!ok) return;
     setMsgBen(null);
@@ -334,12 +387,15 @@ export default function PlanEditor() {
       return;
     }
     const restoBen = { ...ben };
+    const restoGuardado = { ...benGuardado };
     const restoOc = { ...ocultos };
     delete restoBen[b.id];
+    delete restoGuardado[b.id];
     delete restoOc[b.id];
     setBen(restoBen);
+    setBenGuardado(restoGuardado);
     setOcultos(restoOc);
-    setMsgBen({ tipo: "ok", texto: `"${b.nombre}" quitado de este plan. Puedes volver a agregarlo con "+ Agregar beneficio".` });
+    setMsgBen({ tipo: "ok", texto: `"${b.nombre}" quitado de este plan. Puedes reactivarlo desde el catálogo abajo.` });
   };
 
   const eliminarPlan = async () => {
@@ -478,78 +534,196 @@ export default function PlanEditor() {
 
       <Seccion
         titulo="Beneficios"
-        ayuda="Son propios de este plan: ocultar, quitar o agregar aquí no afecta a los demás planes. Aparecen en la tabla comparativa del PDF y del enlace."
+        ayuda="Sincronizados con el Catálogo de Beneficios. Haz clic en cada tarjeta para alternar su estado (✓ Incluido → Según add-on → ✗ No ofrecido)."
       >
-        <div className="grid gap-2 md:grid-cols-2">
-          {visiblesPlan.map((b) => (
-            <div key={b.id} className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800 px-3 py-2">
-              <span className="text-sm">{b.nombre}</span>
-              <div className="flex items-center gap-1.5">
-              <select
-                value={ben[b.id] ?? "incluido"}
-                onChange={(e) => setBen({ ...ben, [b.id]: e.target.value })}
-                className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm"
-              >
-                <option value="incluido">Incluido</option>
-                <option value="opcional">Opcional</option>
-                <option value="no_ofrecido">No ofrecido</option>
-              </select>
-              <button
-                type="button"
-                onClick={() => ocultarBeneficio(b, true)}
-                title="Ocultar solo en este plan (PDF y enlace)"
-                className="rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
-              >
-                Ocultar
-              </button>
-              <button
-                type="button"
-                onClick={() => eliminarBeneficio(b)}
-                title="Quitar de este plan"
-                className="rounded-md border border-red-500/40 px-2 py-1 text-xs text-red-400 hover:bg-red-500/10"
-              >
-                Eliminar
-              </button>
-              </div>
-            </div>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+            Beneficios (aparecen en tabla comparativa al final del PDF/enlace)
+          </p>
+          <Link to="/configuracion?s=beneficios" className="text-xs text-indigo-300 hover:underline">
+            Administrar Catálogo de Beneficios →
+          </Link>
         </div>
+
+        <div className="grid gap-2.5 md:grid-cols-2">
+          {visiblesPlan.map((b) => {
+            const estado = ben[b.id] ?? "incluido";
+            const iconCfg = getBeneficioIconConfig(b.nombre);
+            const cardCls =
+              estado === "incluido"
+                ? "border-blue-500/45 bg-blue-500/[0.07] hover:border-blue-400/70"
+                : estado === "opcional"
+                  ? "border-zinc-700/80 bg-zinc-900/70 hover:border-zinc-500"
+                  : "border-zinc-800 bg-zinc-950/50 opacity-65 hover:opacity-95";
+            return (
+              <div
+                key={b.id}
+                onClick={() => ciclarEstadoBeneficio(b.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    ciclarEstadoBeneficio(b.id);
+                  }
+                }}
+                title="Clic para cambiar entre Incluido (✓), Según add-on y No ofrecido (✕)"
+                className={`group flex cursor-pointer select-none items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition ${cardCls}`}
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${iconCfg.style}`}>
+                    {iconCfg.icon}
+                  </span>
+                  <span className="truncate text-sm font-semibold text-zinc-100">{b.nombre}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {estado === "incluido" && <span className="text-sm font-bold text-zinc-100">✓</span>}
+                  {estado === "opcional" && <span className="text-xs font-medium text-zinc-400">Según add-on</span>}
+                  {estado === "no_ofrecido" && <span className="text-sm font-semibold text-zinc-500">✕</span>}
+                  <div
+                    className="flex items-center gap-1 opacity-70 transition group-hover:opacity-100"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => ocultarBeneficio(b, true)}
+                      title="Ocultar solo en este plan (PDF y enlace)"
+                      className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                    >
+                      Ocultar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => eliminarBeneficio(b)}
+                      title="Quitar de este plan"
+                      className="rounded px-1.5 py-0.5 text-[11px] text-red-400/80 hover:bg-red-500/15 hover:text-red-300"
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {visiblesPlan.length === 0 && (
+          <p className="rounded-lg border border-dashed border-zinc-800 p-4 text-center text-sm text-zinc-500">
+            Este plan no tiene beneficios visibles aún. Actívalos desde el Catálogo de Beneficios abajo.
+          </p>
+        )}
+
+        {disponibles.length > 0 && (
+          <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-zinc-300">
+                Disponibles en Catálogo de Beneficios ({disponibles.length})
+              </p>
+              <span className="text-[11px] text-zinc-500">Haz clic para agregarlos a este plan sin duplicar</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {disponibles.map((b) => {
+                const iconCfg = getBeneficioIconConfig(b.nombre);
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => vincularBeneficioCatalogo(b)}
+                    className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-indigo-500/50 hover:bg-zinc-800"
+                  >
+                    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${iconCfg.style}`}>
+                      {iconCfg.icon}
+                    </span>
+                    <span>{b.nombre}</span>
+                    <span className="text-indigo-400">+</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {ocultosPlan.length > 0 && (
           <details className="rounded-lg border border-zinc-800 p-3 text-sm">
             <summary className="cursor-pointer text-zinc-400">
               Beneficios ocultos en este plan ({ocultosPlan.length})
             </summary>
             <div className="mt-2 space-y-2">
-              {ocultosPlan
-                .map((b) => (
-                  <div key={b.id} className="flex items-center justify-between gap-3">
-                    <span className="text-zinc-400">{b.nombre}</span>
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => ocultarBeneficio(b, false)}
-                        className="rounded-md border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800"
-                      >
-                        Mostrar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => eliminarBeneficio(b)}
-                        className="rounded-md border border-red-500/40 px-2 py-1 text-xs text-red-400 hover:bg-red-500/10"
-                      >
-                        Eliminar
-                      </button>
-                    </div>
+              {ocultosPlan.map((b) => (
+                <div key={b.id} className="flex items-center justify-between gap-3">
+                  <span className="text-zinc-400">{b.nombre}</span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => ocultarBeneficio(b, false)}
+                      className="rounded-md border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800"
+                    >
+                      Mostrar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => eliminarBeneficio(b)}
+                      className="rounded-md border border-red-500/40 px-2 py-1 text-xs text-red-400 hover:bg-red-500/10"
+                    >
+                      Quitar
+                    </button>
                   </div>
-                ))}
+                </div>
+              ))}
             </div>
           </details>
         )}
-        <div className="flex items-center gap-3">
+
+        {crearBenOpen && (
+          <div className="space-y-2 rounded-xl border border-zinc-700 bg-zinc-900/90 p-3.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                autoFocus
+                value={nuevoBenNombre}
+                onChange={(e) => setNuevoBenNombre(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void crearYAgregarBeneficio();
+                  if (e.key === "Escape") {
+                    setCrearBenOpen(false);
+                    setNuevoBenNombre("");
+                  }
+                }}
+                placeholder="Nombre del nuevo beneficio (ej. Odontología)…"
+                className={`${inputCls} min-w-[240px] flex-1`}
+              />
+              <Boton onClick={crearYAgregarBeneficio} disabled={!nuevoBenNombre.trim()}>
+                {coincidenciaCatalogo ? "Usar del catálogo" : "Crear en catálogo y agregar"}
+              </Boton>
+              <Boton
+                variante="secundario"
+                onClick={() => {
+                  setCrearBenOpen(false);
+                  setNuevoBenNombre("");
+                }}
+              >
+                Cancelar
+              </Boton>
+            </div>
+            {coincidenciaCatalogo && (
+              <p className="text-xs text-amber-300">
+                Ya existe en el Catálogo de Beneficios como &ldquo;{coincidenciaCatalogo.nombre}&rdquo;. Se usará el registro existente para evitar duplicados.
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
           <Boton onClick={guardarBeneficios}>Guardar beneficios</Boton>
-          <Boton variante="secundario" onClick={agregarBeneficio}>
-            + Agregar beneficio
-          </Boton>
+          {!crearBenOpen && (
+            <Boton variante="secundario" onClick={() => setCrearBenOpen(true)}>
+              + Crear beneficio en catálogo
+            </Boton>
+          )}
+          {hayCambiosBen && (
+            <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300">
+              Cambios sin guardar
+            </span>
+          )}
           <Aviso mensaje={msgBen} />
         </div>
       </Seccion>

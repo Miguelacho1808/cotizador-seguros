@@ -145,7 +145,7 @@ export default function Configuracion() {
             <CatalogoSimple tabla="addons" titulo="Adicionales (Add-ons)" singular="Adicional" conActivo ayuda="Coberturas opcionales. Se vinculan a planes y tarifas desde Aseguradoras." avisoEliminar="Se borran también sus precios en las tarifas; es mejor desactivarlo." />
           )}
           {sec === "beneficios" && (
-            <CatalogoSimple tabla="beneficios" titulo="Catálogo de Beneficios" singular="Beneficio" conActivo={false} ayuda="Beneficios disponibles. Cada plan elige cuáles muestra (en el editor del plan)." avisoEliminar="Se quita de TODOS los planes y no se puede deshacer." />
+            <CatalogoSimple tabla="beneficios" titulo="Catálogo de Beneficios" singular="Beneficio" conActivo={false} ayuda="Catálogo central sincronizado con Aseguradoras. Cada plan activa o configura los beneficios que ofrece desde esta lista." avisoEliminar="Se quita de TODOS los planes y no se puede deshacer." />
           )}
         </div>
       </div>

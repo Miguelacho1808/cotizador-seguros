@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { getBeneficioIconConfig, normalizarNombreCatalogo } from "./beneficiosIcons";
 import { Aviso, Boton, inputCls, type Mensaje } from "./ui";
 
 type Fila = { id: string; nombre: string; orden: number; activo?: boolean };
@@ -45,17 +46,22 @@ export default function CatalogoSimple({
   };
 
   const agregar = async () => {
-    const nombre = nuevo.trim();
+    const nombre = nuevo.trim().replace(/\s+/g, " ");
     if (!nombre) return;
-    if (filas.some((f) => f.nombre.toLowerCase() === nombre.toLowerCase()))
-      return setMsg({ tipo: "error", texto: `"${nombre}" ya existe.` });
+    const norm = normalizarNombreCatalogo(nombre);
+    const dup = filas.find((f) => normalizarNombreCatalogo(f.nombre) === norm);
+    if (dup) return setMsg({ tipo: "error", texto: `"${dup.nombre}" ya existe en el catálogo.` });
     const orden = Math.max(0, ...filas.map((f) => f.orden)) + 1;
     await ok(supabase.from(tabla).insert({ nombre, orden }), `${singular} agregado.`);
     setNuevo("");
   };
   const guardarNombre = async () => {
     if (!edit || !edit.nombre.trim()) return;
-    await ok(supabase.from(tabla).update({ nombre: edit.nombre.trim() }).eq("id", edit.id), "Nombre actualizado.");
+    const nombre = edit.nombre.trim().replace(/\s+/g, " ");
+    const norm = normalizarNombreCatalogo(nombre);
+    const dup = filas.find((f) => f.id !== edit.id && normalizarNombreCatalogo(f.nombre) === norm);
+    if (dup) return setMsg({ tipo: "error", texto: `Ya existe "${dup.nombre}" en el catálogo.` });
+    await ok(supabase.from(tabla).update({ nombre }).eq("id", edit.id), "Nombre actualizado.");
     setEdit(null);
   };
   const eliminar = async (f: Fila) => {
@@ -83,10 +89,17 @@ export default function CatalogoSimple({
       </div>
       <Aviso mensaje={msg} />
       <div className="divide-y divide-zinc-800 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900">
-        {filas.map((f) => (
-          <div key={f.id} className={`flex items-center gap-3 px-4 py-2.5 ${f.activo === false ? "opacity-50" : ""}`}>
-            <span className="w-8 text-xs text-zinc-500">#{f.orden}</span>
-            {edit?.id === f.id ? (
+        {filas.map((f) => {
+          const iconCfg = tabla === "beneficios" ? getBeneficioIconConfig(f.nombre) : null;
+          return (
+            <div key={f.id} className={`flex items-center gap-3 px-4 py-2.5 ${f.activo === false ? "opacity-50" : ""}`}>
+              <span className="w-8 text-xs text-zinc-500">#{f.orden}</span>
+              {iconCfg && (
+                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${iconCfg.style}`}>
+                  {iconCfg.icon}
+                </span>
+              )}
+              {edit?.id === f.id ? (
               <input
                 autoFocus
                 value={edit.nombre}
@@ -116,7 +129,8 @@ export default function CatalogoSimple({
               Eliminar
             </Boton>
           </div>
-        ))}
+          );
+        })}
         {filas.length === 0 && <p className="p-4 text-sm text-zinc-500">Sin registros.</p>}
       </div>
     </div>

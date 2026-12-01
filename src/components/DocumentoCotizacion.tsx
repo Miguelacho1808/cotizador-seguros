@@ -163,7 +163,7 @@ function sumaPersonas(p: PlanDoc): number | null {
 
 function Marca({ estado }: { estado: string | undefined }) {
   if (estado === "incluido") return <span className="font-bold text-emerald-600">✓</span>;
-  if (estado === "opcional") return <span className="text-[10px] font-semibold text-amber-600">Opcional</span>;
+  if (estado === "opcional") return <span className="text-[10px] font-semibold text-amber-600">Según add-on</span>;
   if (estado === "no_ofrecido") return <span className="font-bold text-red-500">✗</span>;
   return <span className="text-zinc-400">—</span>;
 }
