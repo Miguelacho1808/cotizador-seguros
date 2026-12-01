@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { CUOTAS, CUOTAS_BASE } from "../lib/calculo";
+import { CUOTAS, CUOTAS_BASE, formatearValorAddon, parsearValorAddon } from "../lib/calculo";
 import { Aviso, Boton, Campo, Casilla, Seccion, inputChico, inputCls, numero, type Mensaje } from "../components/ui";
 
 const TIPOS: [string, string][] = [
@@ -36,7 +36,7 @@ type TarifaDB = {
   prima_base: number;
   deducible: number;
   tamano_grupo: number;
-  tarifa_addons: { addon_id: string; valor_original: string }[];
+  tarifa_addons: { addon_id: string; valor_original: string; incluido?: boolean }[];
 };
 type CfgAddon = { on: boolean; emin: string; emax: string; sa: string };
 
@@ -80,7 +80,7 @@ export default function PlanEditor() {
       supabase
         .from("tarifas")
         .select(
-          "id,cobertura_monto,edad_min,edad_max,prima_base,deducible,tamano_grupo,tarifa_addons(addon_id,valor_original)",
+          "id,cobertura_monto,edad_min,edad_max,prima_base,deducible,tamano_grupo,tarifa_addons(addon_id,valor_original,incluido)",
         )
         .eq("plan_id", id!)
         .order("cobertura_monto")
@@ -730,7 +730,7 @@ export default function PlanEditor() {
 
       <Seccion
         titulo={`Tarifas (${tarifas.length})`}
-        ayuda="Cada fila se guarda con su propio botón. En los add-ons: un número es el costo anual, “gratis” es incluido y vacío es no disponible."
+        ayuda="Cada fila se guarda con su propio botón. En los add-ons: un número es el costo anual, “Incluido” es incluido sin costo y vacío es no disponible."
       >
         <div className="flex flex-wrap items-center gap-3">
           <select
@@ -834,7 +834,7 @@ function FilaTarifa({
     tam: t ? String(t.tamano_grupo) : porGrupo ? "3" : "0",
   });
   const [ad, setAd] = useState<Record<string, string>>(() =>
-    Object.fromEntries(cols.map((c) => [c.id, t?.tarifa_addons.find((x) => x.addon_id === c.id)?.valor_original ?? ""])),
+    Object.fromEntries(cols.map((c) => [c.id, formatearValorAddon(t?.tarifa_addons.find((x) => x.addon_id === c.id))])),
   );
   const [estado, setEstado] = useState<Mensaje | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -890,19 +890,23 @@ function FilaTarifa({
     }
 
     for (const c of cols) {
-      const texto = (ad[c.id] ?? "").trim();
-      if (texto === "") {
+      const parsed = parsearValorAddon(ad[c.id] ?? "");
+      if (!parsed) {
         borrar.push(c.id);
         continue;
       }
-      const incluido = texto.toLowerCase() === "gratis";
-      const costo = incluido ? null : numero(texto);
-      if (!incluido && (costo === null || Number.isNaN(costo))) {
+      if (parsed === "invalido") {
         setOcupado(false);
-        setEstado({ tipo: "error", texto: `Valor inválido en ${c.nombre}: usa un número, "gratis" o déjalo vacío.` });
+        setEstado({ tipo: "error", texto: `Valor inválido en ${c.nombre}: usa un número, "Incluido" o déjalo vacío.` });
         return;
       }
-      upserts.push({ tarifa_id: tarifaId, addon_id: c.id, valor_original: texto, incluido, costo });
+      upserts.push({
+        tarifa_id: tarifaId,
+        addon_id: c.id,
+        valor_original: parsed.valor_original,
+        incluido: parsed.incluido,
+        costo: parsed.costo,
+      });
     }
     if (upserts.length > 0) {
       const r = await supabase.from("tarifa_addons").upsert(upserts, { onConflict: "tarifa_id,addon_id" });

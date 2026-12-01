@@ -1,4 +1,5 @@
 import Papa from "papaparse";
+import { parsearValorAddon } from "./calculo";
 import { supabase } from "./supabase";
 
 type Fila = Record<string, string>;
@@ -47,7 +48,7 @@ function falla(contexto: string, error: { message: string } | null) {
 /**
  * Importa el tarifario exportado (CSV) a Supabase. Es repetible: usa upsert, por lo que
  * volver a importar actualiza las filas existentes en vez de duplicarlas.
- * Convención de add-ons: número = costo anual, "gratis" = incluido, vacío = no disponible.
+ * Convención de add-ons: número = costo anual, "Incluido" (o "gratis") = incluido, vacío = no disponible.
  */
 export async function importarTarifario(
   texto: string,
@@ -223,13 +224,24 @@ export async function importarTarifario(
         desconocidos.add(nombre);
         continue;
       }
-      const incluido = valor.toLowerCase() === "gratis";
+      const parsedAddon = parsearValorAddon(valor);
+      if (!parsedAddon) continue;
+      if (parsedAddon === "invalido") {
+        filasAddon.push({
+          tarifa_id: tarifaId,
+          addon_id: addonId,
+          valor_original: valor,
+          incluido: false,
+          costo: num(valor),
+        });
+        continue;
+      }
       filasAddon.push({
         tarifa_id: tarifaId,
         addon_id: addonId,
-        valor_original: valor,
-        incluido,
-        costo: incluido ? null : num(valor),
+        valor_original: parsedAddon.valor_original,
+        incluido: parsedAddon.incluido,
+        costo: parsedAddon.costo,
       });
     }
   }

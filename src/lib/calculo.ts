@@ -4,13 +4,37 @@
 //  - Plan por persona: cada asegurado paga la prima base del tramo de edad que le corresponde.
 //  - Plan por grupo: se cobra la prima del grupo según el número de personas (tamano_grupo).
 //  - Add-ons: se cobran POR PERSONA, solo a quien esté dentro del rango de edad del add-on en el plan.
-//    Valor "gratis" = incluido sin costo; número = costo anual; vacío = no disponible.
+//    Valor "Incluido" (o "gratis") = incluido sin costo; número = costo anual; vacío = no disponible.
 //  - Fraccionamiento: semestral, trimestral y mensual = anual / 2, 4 y 12, redondeado hacia arriba.
 //  - Renovación: recargo % sobre el total anual, solo en aseguradoras con renovación habilitada.
 
 export type Asegurado = { nombre: string; edad: number; sexo: "M" | "F" };
 
 export type AddonTarifa = { addon_id: string; valor_original: string; incluido: boolean; costo: number | null };
+
+/** Interpreta el texto de un add-on: vacío = null, "incluido"/"gratis" = incluido sin costo, número = costo anual. */
+export function parsearValorAddon(
+  raw: string,
+): { incluido: boolean; costo: number | null; valor_original: string } | null | "invalido" {
+  const texto = raw.trim();
+  if (texto === "") return null;
+  const lower = texto.toLowerCase();
+  if (lower === "incluido" || lower === "gratis") {
+    return { incluido: true, costo: null, valor_original: "Incluido" };
+  }
+  const n = Number(texto.replace(",", "."));
+  if (!Number.isFinite(n)) return "invalido";
+  return { incluido: false, costo: n, valor_original: texto };
+}
+
+/** Formatea el valor guardado de un add-on para editarlo en pantalla, mostrando "Incluido" en lugar de "gratis". */
+export function formatearValorAddon(addon: { valor_original?: string; incluido?: boolean } | undefined): string {
+  if (!addon) return "";
+  const orig = (addon.valor_original ?? "").trim();
+  const lower = orig.toLowerCase();
+  if (addon.incluido || lower === "gratis" || lower === "incluido") return "Incluido";
+  return orig;
+}
 
 export type TarifaCalc = {
   id: string;
