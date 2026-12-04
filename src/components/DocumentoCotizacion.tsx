@@ -161,9 +161,9 @@ function sumaPersonas(p: PlanDoc): number | null {
   return x.reduce((s, y) => s + (y.base ?? 0) + y.addons, 0);
 }
 
-function Marca({ estado, beneficio }: { estado: string | undefined; beneficio: string }) {
-  if (estado === "incluido") return <span className="font-bold text-emerald-600">✓</span>;
-  if (estado === "opcional") return /maternidad/i.test(beneficio) ? <span className="font-bold text-amber-600">✓</span> : <span className="text-[10px] font-semibold text-amber-600">Según add-on</span>;
+function Marca({ estado, beneficio, addOnSeleccionado }: { estado: string | undefined; beneficio: string; addOnSeleccionado: boolean }) {
+  if (/maternidad/i.test(beneficio)) return addOnSeleccionado ? <span className="font-bold text-amber-600">✓</span> : null; if (estado === "incluido") return <span className="font-bold text-emerald-600">✓</span>;
+  if (estado === "opcional") return <span className="text-[10px] font-semibold text-amber-600">Según add-on</span>;
   if (estado === "no_ofrecido") return <span className="font-bold text-red-500">✗</span>;
   return <span className="text-zinc-400">—</span>;
 }
@@ -172,7 +172,7 @@ export default function DocumentoCotizacion({ d }: { d: DatosDoc }) {
   const grupos = agrupar(d.planes);
   const conteo = new Map<string, number>();
   grupos.forEach((g) => conteo.set(g.aseguradora, (conteo.get(g.aseguradora) ?? 0) + 1));
-  const beneficios = [...new Set(d.planes.flatMap((p) => p.beneficios.map((b) => b.nombre)))];
+  const beneficios = [...new Set(d.planes.flatMap((p) => p.beneficios.map((b) => b.nombre)))].filter((nombre) => !/maternidad/i.test(nombre) || d.planes.some((p) => p.addons.some((addon) => /maternidad/i.test(addon))));
   // Orden de beneficios: el de la primera aseguradora que los trae
   const orden = (d.planes.find((p) => p.beneficios.length > 0)?.beneficios ?? []).map((b) => b.nombre);
   beneficios.sort((a, b) => (orden.indexOf(a) + 1 || 999) - (orden.indexOf(b) + 1 || 999));
@@ -234,7 +234,7 @@ export default function DocumentoCotizacion({ d }: { d: DatosDoc }) {
                   <td className="px-3 py-1.5 print:py-0.5">{n}</td>
                   {grupos.map((g) => (
                     <td key={g.clave} className="px-2 py-1.5 text-center print:py-0.5">
-                      <Marca beneficio={n} estado={g.planes[0].beneficios.find((b) => b.nombre === n)?.estado} />
+                      <Marca beneficio={n} addOnSeleccionado={g.planes.some((p) => p.addons.some((addon) => /maternidad/i.test(addon)))} estado={g.planes[0].beneficios.find((b) => b.nombre === n)?.estado} />
                     </td>
                   ))}
                 </tr>
