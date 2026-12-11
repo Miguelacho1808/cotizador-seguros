@@ -17,6 +17,7 @@ export type PlanDoc = {
     porPersona?: { nombre: string; edad: number; base: number | null; addons: number }[];
     cuotas?: string[];
     destacado?: boolean;
+    tipo?: string;
   } | null;
   beneficios: { nombre: string; estado: string }[];
   logo_url?: string | null;
@@ -37,13 +38,41 @@ const usd = (n: number) => `$${Number(n).toLocaleString("es-VE")}`;
 const AZUL = "#12284c";
 const CELESTE = "#dbeafe";
 
-type Grupo = { clave: string; aseguradora: string; plan: string; planes: PlanDoc[]; logo: string | null };
+const TIPO_CLIENTE: Record<string, { texto: string; match: string[] }> = {
+  hcm: { texto: "Salud", match: ["salud", "hcm"] },
+  emca: { texto: "Emergencia médica", match: ["emergencia", "emca"] },
+  amy: { texto: "Adulto mayor", match: ["adulto mayor", "amy", "mayor"] },
+};
+
+function etiquetaPlan(plan: string, tipo?: string): string {
+  const limpio = plan.trim();
+  const base = /^plan\b/i.test(limpio) ? limpio : `Plan ${limpio}`;
+  const norm = limpio
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const info = tipo ? TIPO_CLIENTE[tipo] : undefined;
+  if (info && !info.match.some((m) => norm.includes(m))) {
+    return `${base} · ${info.texto}`;
+  }
+  return base;
+}
+
+type Grupo = { clave: string; aseguradora: string; plan: string; tipo?: string; planes: PlanDoc[]; logo: string | null };
 
 function agrupar(planes: PlanDoc[]): Grupo[] {
   const m = new Map<string, Grupo>();
   for (const p of planes) {
     const clave = `${p.aseguradora_nombre}|${p.plan_nombre}`;
-    const g = m.get(clave) ?? { clave, aseguradora: p.aseguradora_nombre, plan: p.plan_nombre, planes: [], logo: p.logo_url ?? null };
+    const g = m.get(clave) ?? {
+      clave,
+      aseguradora: p.aseguradora_nombre,
+      plan: p.plan_nombre,
+      tipo: p.desglose?.tipo,
+      planes: [],
+      logo: p.logo_url ?? null,
+    };
+    if (!g.tipo && p.desglose?.tipo) g.tipo = p.desglose.tipo;
     g.planes.push(p);
     m.set(clave, g);
   }
@@ -52,7 +81,8 @@ function agrupar(planes: PlanDoc[]): Grupo[] {
     .sort((a, b) => a.aseguradora.localeCompare(b.aseguradora));
 }
 
-function Bloque({ g, repetida }: { g: Grupo; repetida: boolean }) {
+function Bloque({ g }: { g: Grupo }) {
+  const etiquetaPlanTexto = etiquetaPlan(g.plan, g.tipo);
   const personas = g.planes[0].desglose?.porPersona ?? [];
   const esGrupo = personas.length > 0 && personas.every((p) => p.base === null);
   const filas = esGrupo
@@ -88,7 +118,15 @@ function Bloque({ g, repetida }: { g: Grupo; repetida: boolean }) {
         ) : (
           <p className="text-sm font-bold">{g.aseguradora}</p>
         )}
-        {(repetida || g.logo) && <p className="mt-0.5 text-[10px] opacity-80">{repetida ? g.plan : g.aseguradora}</p>}
+        {g.logo && <p className="mt-1 text-[10px] font-medium opacity-90">{g.aseguradora}</p>}
+        <div className="mt-1">
+          <span
+            className="inline-block rounded-full border border-blue-200 px-2.5 py-0.5 text-[10px] font-bold tracking-wide"
+            style={{ background: CELESTE, color: AZUL }}
+          >
+            {etiquetaPlanTexto}
+          </span>
+        </div>
       </div>
       <table className="w-full">
         <thead>
@@ -170,9 +208,9 @@ function Marca({ estado, beneficio, addOnSeleccionado }: { estado: string | unde
 
 export default function DocumentoCotizacion({ d }: { d: DatosDoc }) {
   const grupos = agrupar(d.planes);
-  const conteo = new Map<string, number>();
-  grupos.forEach((g) => conteo.set(g.aseguradora, (conteo.get(g.aseguradora) ?? 0) + 1));
-  const beneficios = [...new Set(d.planes.flatMap((p) => p.beneficios.map((b) => b.nombre)))].filter((nombre) => !/maternidad/i.test(nombre) || d.planes.some((p) => p.addons.some((addon) => /maternidad/i.test(addon))));
+  const beneficios = [...new Set(d.planes.flatMap((p) => p.beneficios.map((b) => b.nombre)))].filter(
+    (nombre) => !/maternidad/i.test(nombre) || d.planes.some((p) => p.addons.some((addon) => /maternidad/i.test(addon))),
+  );
   // Orden de beneficios: el de la primera aseguradora que los trae
   const orden = (d.planes.find((p) => p.beneficios.length > 0)?.beneficios ?? []).map((b) => b.nombre);
   beneficios.sort((a, b) => (orden.indexOf(a) + 1 || 999) - (orden.indexOf(b) + 1 || 999));
@@ -201,7 +239,7 @@ export default function DocumentoCotizacion({ d }: { d: DatosDoc }) {
 
       <div className="grid gap-3 sm:grid-cols-2 print:grid-cols-2">
         {grupos.map((g) => (
-          <Bloque key={g.clave} g={g} repetida={(conteo.get(g.aseguradora) ?? 0) > 1} />
+          <Bloque key={g.clave} g={g} />
         ))}
       </div>
 
@@ -219,11 +257,14 @@ export default function DocumentoCotizacion({ d }: { d: DatosDoc }) {
                     {g.logo ? (
                       <img src={g.logo} alt={g.aseguradora} className="mx-auto mb-0.5 h-6 max-w-[90px] object-contain" />
                     ) : (
-                      g.aseguradora
+                      <span className="block">{g.aseguradora}</span>
                     )}
-                    {(conteo.get(g.aseguradora) ?? 0) > 1 && (
-                      <span className="block text-[10px] font-normal text-zinc-500">{g.plan}</span>
-                    )}
+                    <span
+                      className="mt-1 inline-block rounded-full border border-blue-200 px-2 py-0.5 text-[9px] font-semibold"
+                      style={{ background: CELESTE, color: AZUL }}
+                    >
+                      {etiquetaPlan(g.plan, g.tipo)}
+                    </span>
                   </th>
                 ))}
               </tr>
