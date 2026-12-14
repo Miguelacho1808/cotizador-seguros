@@ -151,7 +151,8 @@ export default function Compartida() {
                         {(p.desglose?.porPersona ?? []).map((x, i) => (
                           <li key={i} className="flex justify-between">
                             <span>
-                              {x.nombre.split(" ")[0]} · {x.edad} años
+                              {x.nombre.split(" ")[0]} · {x.edad} años{x.sexo ? ` ${x.sexo}` : ""}
+                              {x.maternidad ? " (con maternidad)" : ""}
                             </span>
                             <span>{x.base === null ? "Grupo" : usd(x.base + x.addons)}/año</span>
                           </li>

@@ -88,6 +88,7 @@ export default function NuevaCotizacion() {
   const [tiposActivos, setTiposActivos] = useState<string[]>(["hcm", "emca", "amy"]);
   const [planesOcultos, setPlanesOcultos] = useState<string[]>([]);
   const [addonsEmpresa, setAddonsEmpresa] = useState<Record<string, string[]>>({});
+  const [maternidadEmpresa, setMaternidadEmpresa] = useState<Record<string, number[]>>({});
   const [dedElegido, setDedElegido] = useState<Record<string, number>>({});
   const [dedMarcados, setDedMarcados] = useState<Record<string, number[]>>({});
   const [seleccion, setSeleccion] = useState<string[]>([]);
@@ -224,6 +225,21 @@ export default function NuevaCotizacion() {
     [asegurados],
   );
 
+  const mujeres = useMemo(
+    () => aseguradosCalc.map((a, i) => ({ ...a, i })).filter((a) => a.sexo === "F"),
+    [aseguradosCalc],
+  );
+
+  const maternidadPorAseguradora = useMemo(() => {
+    if (mujeres.length < 2) return undefined;
+    const m: Record<string, number[]> = {};
+    const idsAseg = new Set(planes.map((p) => p.aseguradora.id));
+    for (const empId of idsAseg) {
+      m[empId] = maternidadEmpresa[empId] ?? [];
+    }
+    return m;
+  }, [mujeres.length, planes, maternidadEmpresa]);
+
   const opciones: Opcion[] = useMemo(
     () =>
       paso >= 4
@@ -235,13 +251,14 @@ export default function NuevaCotizacion() {
             coberturas,
             addonsElegidos,
             addonsPorAseguradora: addonsEmpresa,
+            maternidadPorAseguradora,
             renovacion: tipoCot === "renovacion",
             deducibleElegido: dedElegido,
             multiDeducible: esMercantilPanama,
             deduciblesMarcados: dedMarcados,
           })
         : [],
-    [paso, planes, tarifas, addonsCat, aseguradosCalc, coberturas, addonsElegidos, addonsEmpresa, tipoCot, dedElegido, dedMarcados],
+    [paso, planes, tarifas, addonsCat, aseguradosCalc, coberturas, addonsElegidos, addonsEmpresa, maternidadPorAseguradora, tipoCot, dedElegido, dedMarcados],
   );
 
   const moverCarrusel = (dir: 1 | -1) => {
@@ -269,9 +286,23 @@ export default function NuevaCotizacion() {
   const addonsDe = (empId: string) => addonsEmpresa[empId] ?? addonsElegidos;
   const alternarAddonEmpresa = (empId: string, addonId: string) => {
     const actual = addonsDe(empId);
+    const quitar = actual.includes(addonId);
     setAddonsEmpresa({
       ...addonsEmpresa,
-      [empId]: actual.includes(addonId) ? actual.filter((x) => x !== addonId) : [...actual, addonId],
+      [empId]: quitar ? actual.filter((x) => x !== addonId) : [...actual, addonId],
+    });
+    const esMat = /maternidad/i.test(addonsCat.find((x) => x.id === addonId)?.nombre ?? "");
+    if (quitar && esMat) {
+      const resto = { ...maternidadEmpresa };
+      delete resto[empId];
+      setMaternidadEmpresa(resto);
+    }
+  };
+  const alternarMaternidadPersona = (empId: string, idx: number) => {
+    const actual = maternidadEmpresa[empId] ?? [];
+    setMaternidadEmpresa({
+      ...maternidadEmpresa,
+      [empId]: actual.includes(idx) ? actual.filter((x) => x !== idx) : [...actual, idx],
     });
   };
 
@@ -345,6 +376,24 @@ export default function NuevaCotizacion() {
       setMsg({ tipo: "error", texto: "Selecciona al menos una opción para comparar." });
       return;
     }
+    if (paso === 4 && mujeres.length >= 2) {
+      const matIds = new Set(addonsCat.filter((a) => /maternidad/i.test(a.nombre)).map((a) => a.id));
+      for (const emp of porEmpresaResumen) {
+        const matActivas = addonsDe(emp.empId).filter((id) => matIds.has(id));
+        if (matActivas.length === 0) continue;
+        const planIds = new Set(emp.lista.map((o) => o.plan_id));
+        const ofreceMat = tarifas.some(
+          (t) => planIds.has(t.plan_id) && t.tarifa_addons.some((ta) => matActivas.includes(ta.addon_id) && (ta.incluido || (ta.costo ?? 0) > 0)),
+        );
+        if (ofreceMat && (maternidadEmpresa[emp.empId] ?? []).length === 0) {
+          setMsg({
+            tipo: "error",
+            texto: `En ${emp.nombre}, marca quién lleva maternidad (o desactiva el add-on Maternidad).`,
+          });
+          return;
+        }
+      }
+    }
     setPaso(paso + 1);
   };
 
@@ -354,11 +403,13 @@ export default function NuevaCotizacion() {
     const lista = [...asegurados];
     while (lista.length < objetivo) lista.push({ nombre: "", edad: "", sexo: "M" });
     setAsegurados(lista.slice(0, objetivo));
+    setMaternidadEmpresa({});
     setSeleccion([]);
   };
 
   const cambiarAsegurado = (i: number, parcial: Partial<AseguradoUI>) => {
     setAsegurados(asegurados.map((a, j) => (j === i ? { ...a, ...parcial } : a)));
+    setMaternidadEmpresa({});
     setSeleccion([]);
   };
 
@@ -926,23 +977,52 @@ export default function NuevaCotizacion() {
                 {(() => {
                   const disp = addonsCat.filter((a) => addonsDisponibles.get(empId)?.has(a.id));
                   if (disp.length === 0) return null;
+                  const matActiva = disp.some((a) => /maternidad/i.test(a.nombre) && addonsDe(empId).includes(a.id));
+                  const elegidasMat = maternidadEmpresa[empId] ?? [];
                   return (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs text-zinc-500">Add-ons:</span>
-                      {disp.map((a) => {
-                        const on = addonsDe(empId).includes(a.id);
-                        return (
-                          <button
-                            key={a.id}
-                            onClick={() => alternarAddonEmpresa(empId, a.id)}
-                            className={`rounded-md border px-2 py-0.5 text-xs ${
-                              on ? "border-indigo-400 bg-indigo-500/20" : "border-zinc-700 text-zinc-400 hover:bg-zinc-800"
-                            }`}
-                          >
-                            {a.nombre}
-                          </button>
-                        );
-                      })}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs text-zinc-500">Add-ons:</span>
+                        {disp.map((a) => {
+                          const on = addonsDe(empId).includes(a.id);
+                          return (
+                            <button
+                              key={a.id}
+                              onClick={() => alternarAddonEmpresa(empId, a.id)}
+                              className={`rounded-md border px-2 py-0.5 text-xs ${
+                                on ? "border-indigo-400 bg-indigo-500/20" : "border-zinc-700 text-zinc-400 hover:bg-zinc-800"
+                              }`}
+                            >
+                              {a.nombre}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {mujeres.length >= 2 && matActiva && (
+                        <div className="space-y-1.5 rounded-lg border border-zinc-700/80 bg-zinc-950/60 p-2.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+                            Maternidad aplica a
+                          </p>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                            {mujeres.map((m) => (
+                              <label key={m.i} className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                                <input
+                                  type="checkbox"
+                                  checked={elegidasMat.includes(m.i)}
+                                  onChange={() => alternarMaternidadPersona(empId, m.i)}
+                                  className="h-3.5 w-3.5 rounded border-zinc-600 accent-indigo-500"
+                                />
+                                <span>
+                                  {m.nombre} <span className="font-normal text-zinc-400">({m.edad})</span>
+                                </span>
+                              </label>
+                            ))}
+                          </div>
+                          {elegidasMat.length === 0 && (
+                            <p className="text-[11px] font-medium text-amber-400">Marcá quién lleva maternidad</p>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
@@ -1029,6 +1109,7 @@ export default function NuevaCotizacion() {
                               <li key={i} className="flex justify-between">
                                 <span className="text-zinc-500">
                                   {x.nombre} <span className="text-zinc-600">({x.edad})</span>
+                                  {x.maternidad && <span className="ml-1 text-indigo-300">· Maternidad</span>}
                                 </span>
                                 <span>{usd(x.base as number)}/año</span>
                               </li>

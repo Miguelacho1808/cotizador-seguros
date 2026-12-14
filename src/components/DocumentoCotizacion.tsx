@@ -14,7 +14,7 @@ export type PlanDoc = {
   prima_trimestral: number;
   prima_mensual: number;
   desglose?: {
-    porPersona?: { nombre: string; edad: number; base: number | null; addons: number }[];
+    porPersona?: { nombre: string; edad: number; sexo?: "M" | "F" | string; base: number | null; addons: number; maternidad?: boolean }[];
     cuotas?: string[];
     destacado?: boolean;
     tipo?: string;
@@ -81,14 +81,33 @@ function agrupar(planes: PlanDoc[]): Grupo[] {
     .sort((a, b) => a.aseguradora.localeCompare(b.aseguradora));
 }
 
-function Bloque({ g }: { g: Grupo }) {
+function Bloque({ g, asegurados }: { g: Grupo; asegurados: DatosDoc["asegurados"] }) {
   const etiquetaPlanTexto = etiquetaPlan(g.plan, g.tipo);
   const personas = g.planes[0].desglose?.porPersona ?? [];
   const esGrupo = personas.length > 0 && personas.every((p) => p.base === null);
+  const textoMaternidad = (pp: { edad: number; sexo?: string; maternidad?: boolean }, i: number, forzarMat = false) => {
+    const sexoTxt = pp.sexo ?? asegurados[i]?.sexo ?? "";
+    const tieneMat = forzarMat || Boolean(pp.maternidad || g.planes.some((p) => p.desglose?.porPersona?.[i]?.maternidad));
+    return `${pp.edad} años${sexoTxt ? ` ${sexoTxt}` : ""}${tieneMat ? " (con maternidad)" : ""}`;
+  };
+  const matGrupo = esGrupo
+    ? personas
+        .map((pp, i) =>
+          pp.maternidad || g.planes.some((p) => p.desglose?.porPersona?.[i]?.maternidad)
+            ? textoMaternidad(pp, i, true)
+            : null,
+        )
+        .filter((x): x is string => x !== null)
+    : [];
   const filas = esGrupo
-    ? [{ etiqueta: `Grupo (${personas.length} personas)`, valores: g.planes.map((p) => sumaPersonas(p)) }]
+    ? [
+        {
+          etiqueta: `Grupo (${personas.length} personas)${matGrupo.length > 0 ? ` · ${matGrupo.join(", ")}` : ""}`,
+          valores: g.planes.map((p) => sumaPersonas(p)),
+        },
+      ]
     : personas.map((pp, i) => ({
-        etiqueta: `${pp.edad} años`,
+        etiqueta: textoMaternidad(pp, i),
         valores: g.planes.map((p) => {
           const x = p.desglose?.porPersona?.[i];
           return x ? (x.base ?? 0) + x.addons : null;
@@ -239,7 +258,7 @@ export default function DocumentoCotizacion({ d }: { d: DatosDoc }) {
 
       <div className="grid gap-3 sm:grid-cols-2 print:grid-cols-2">
         {grupos.map((g) => (
-          <Bloque key={g.clave} g={g} />
+          <Bloque key={g.clave} g={g} asegurados={d.asegurados} />
         ))}
       </div>
 

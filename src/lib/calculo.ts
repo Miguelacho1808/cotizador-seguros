@@ -93,7 +93,7 @@ export type Opcion = {
   semestral: number;
   trimestral: number;
   mensual: number;
-  porPersona: { nombre: string; edad: number; base: number | null; addons: number }[];
+  porPersona: { nombre: string; edad: number; sexo: "M" | "F"; base: number | null; addons: number; maternidad?: boolean }[];
   cuotas: string[];
 };
 
@@ -186,6 +186,8 @@ export function calcularOpciones(params: {
   addonsElegidos: string[];
   /** Add-ons elegidos por aseguradora (id de aseguradora → add-ons); sustituye a `addonsElegidos` para esa empresa. */
   addonsPorAseguradora?: Record<string, string[]>;
+  /** Índices (0-based) de asegurados a los que aplica el add-on Maternidad por aseguradora (cuando hay 2+ mujeres). */
+  maternidadPorAseguradora?: Record<string, number[]>;
   renovacion: boolean;
   deducibleElegido?: Record<string, number>;
   /** Aseguradoras que permiten cotizar varios deducibles a la vez (una opción por deducible). */
@@ -245,11 +247,11 @@ export function calcularOpciones(params: {
       for (const elegido of elegidos) {
 
       let base = 0;
-      const porPersona = asegurados.map((a, i) => {
+      const porPersona: Opcion["porPersona"] = asegurados.map((a, i) => {
         const fila = plan.modalidad === "por_grupo" ? elegido.filas[0] : elegido.filas[i];
         const b = plan.modalidad === "por_grupo" ? null : Number(fila!.prima_base);
         if (b !== null) base += b;
-        return { nombre: a.nombre, edad: a.edad, base: b, addons: 0 };
+        return { nombre: a.nombre, edad: a.edad, sexo: a.sexo, base: b, addons: 0 };
       });
       if (plan.modalidad === "por_grupo") base = Number(elegido.filas[0]!.prima_base);
 
@@ -261,9 +263,13 @@ export function calcularOpciones(params: {
         let personas = 0;
         let disponible = false;
         let todoIncluido = true;
-        const soloSexo = addonsCatalogo.find((x) => x.id === addonId)?.solo_sexo ?? null;
+        const addonInfo = addonsCatalogo.find((x) => x.id === addonId);
+        const esMat = addonInfo ? /maternidad/i.test(addonInfo.nombre) : false;
+        const soloSexo = addonInfo?.solo_sexo ?? (esMat ? "F" : null);
+        const indicesMat = esMat ? params.maternidadPorAseguradora?.[plan.aseguradora.id] : undefined;
         asegurados.forEach((a, i) => {
           if (soloSexo && a.sexo !== soloSexo) return;
+          if (esMat && indicesMat !== undefined && !indicesMat.includes(i)) return;
           const fila = plan.modalidad === "por_grupo" ? elegido.filas[0]! : elegido.filas[i]!;
           const c = costoAddon(fila, plan, addonId, a.edad);
           if (!c) return;
@@ -275,6 +281,7 @@ export function calcularOpciones(params: {
           total += c.costo;
           if (!c.incluido) todoIncluido = false;
           porPersona[i].addons += c.costo;
+          if (esMat) porPersona[i].maternidad = true;
         });
         if (disponible && personas > 0) {
           lineas.push({
