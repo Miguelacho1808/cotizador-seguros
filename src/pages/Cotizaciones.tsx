@@ -282,12 +282,20 @@ export default function Cotizaciones() {
                       {new Date(f.created_at).toLocaleDateString("es-VE", { day: "2-digit", month: "2-digit", year: "numeric" })}
                     </td>
                     <td className="px-3 py-3 text-right">
-                      <Link
-                        to={`/cotizaciones/${f.id}`}
-                        className="whitespace-nowrap rounded-lg border border-zinc-700 px-3 py-1.5 text-xs hover:bg-zinc-800"
-                      >
-                        Ver detalle
-                      </Link>
+                      <div className="flex items-center justify-end gap-2">
+                        <Link
+                          to={`/cotizaciones/${f.id}/editar`}
+                          className="whitespace-nowrap rounded-lg border border-indigo-500/40 px-3 py-1.5 text-xs text-indigo-300 hover:bg-indigo-500/15"
+                        >
+                          Editar
+                        </Link>
+                        <Link
+                          to={`/cotizaciones/${f.id}`}
+                          className="whitespace-nowrap rounded-lg border border-zinc-700 px-3 py-1.5 text-xs hover:bg-zinc-800"
+                        >
+                          Ver detalle
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 );

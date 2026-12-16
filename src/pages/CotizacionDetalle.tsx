@@ -228,6 +228,12 @@ export default function CotizacionDetalle() {
           <h1 className="text-3xl font-bold">Cotización #{cot.numero}</h1>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link
+            to={`/cotizaciones/${cot.id}/editar`}
+            className="rounded-lg border border-indigo-400/50 px-4 py-2 text-sm font-medium text-indigo-300 hover:bg-indigo-500/10"
+          >
+            Editar cotización
+          </Link>
           <Boton variante="secundario" onClick={copiar}>
             Copiar enlace
           </Boton>

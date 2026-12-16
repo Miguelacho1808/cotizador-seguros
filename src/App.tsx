@@ -78,7 +78,8 @@ export default function App() {
           <Route element={<Protegido />}>
             <Route path="/" element={<Inicio />} />
             <Route path="/cotizaciones" element={<Cotizaciones />} />
-            <Route path="/cotizaciones/nueva" element={<NuevaCotizacion />} />
+            <Route path="/cotizaciones/nueva" element={<NuevaCotizacion key="nueva" />} />
+            <Route path="/cotizaciones/:id/editar" element={<NuevaCotizacion key="editar" />} />
             <Route path="/cotizaciones/:id" element={<CotizacionDetalle />} />
             <Route path="/clientes" element={<Clientes />} />
             <Route path="/clientes/:id" element={<ClienteDetalle />} />

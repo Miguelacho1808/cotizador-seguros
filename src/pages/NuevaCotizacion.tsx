@@ -1,6 +1,6 @@
 import { esMercantilPanama } from "../lib/premiumMercantilPanama";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import {
   calcularOpciones,
@@ -58,7 +58,13 @@ const nombreCompleto = (c: { nombre: string; apellido?: string | null }) =>
 
 export default function NuevaCotizacion() {
   const navigate = useNavigate();
+  const { id: editarId } = useParams();
+  const esEdicion = Boolean(editarId);
   const [paso, setPaso] = useState(1);
+  const [numeroEdicion, setNumeroEdicion] = useState<number | null>(null);
+  const [catalogosListos, setCatalogosListos] = useState(false);
+  const [cargandoEdicion, setCargandoEdicion] = useState(esEdicion);
+  const editCargada = useRef<string | null>(null);
   const [params] = useSearchParams();
   const clienteParam = params.get("cliente");
   const [tipoCot, setTipoCot] = useState<"nueva_poliza" | "renovacion">("nueva_poliza");
@@ -124,7 +130,9 @@ export default function NuevaCotizacion() {
         (x, y) => x - y,
       );
       setMontos(m);
-      setCoberturas((prev) => (m.includes(prev[0]) ? prev : m.length > 0 ? [m[0]] : []));
+      if (!editarId) {
+        setCoberturas((prev) => (m.includes(prev[0]) ? prev : m.length > 0 ? [m[0]] : []));
+      }
       const cat = (a.data as AddonCat[]) ?? [];
       setAddonsCat(cat);
       setAddonsElegidos(cat.filter((x) => ADDONS_POR_DEFECTO.includes(x.nombre)).map((x) => x.id));
@@ -139,8 +147,142 @@ export default function NuevaCotizacion() {
           }),
         ),
       );
+      setCatalogosListos(true);
     })();
-  }, []);
+  }, [editarId]);
+
+  // Carga de cotización existente en modo edición
+  useEffect(() => {
+    if (!editarId || !catalogosListos || editCargada.current === editarId) return;
+    editCargada.current = editarId;
+    setCargandoEdicion(true);
+    void (async () => {
+      const { data, error } = await supabase
+        .from("cotizaciones")
+        .select(
+          "id,numero,tipo,grupo,canal,clientes(id,nombre,apellido,telefono,email),cotizacion_asegurados(nombre,edad,sexo,orden),cotizacion_planes(plan_id,aseguradora_nombre,plan_nombre,cobertura_monto,deducible,addons,desglose)",
+        )
+        .eq("id", editarId)
+        .single();
+      if (error || !data) {
+        setMsg({ tipo: "error", texto: error?.message ?? "No se pudo cargar la cotización." });
+        setCargandoEdicion(false);
+        return;
+      }
+      type EditCot = {
+        id: string;
+        numero: number;
+        tipo: string;
+        grupo: string;
+        canal: string | null;
+        clientes: ClienteDB | null;
+        cotizacion_asegurados: { nombre: string; edad: number; sexo: string; orden: number }[];
+        cotizacion_planes: {
+          plan_id: string | null;
+          aseguradora_nombre: string;
+          plan_nombre: string;
+          cobertura_monto: number;
+          deducible: number;
+          addons: string[];
+          desglose: {
+            addons?: { addon_id?: string; nombre?: string }[];
+            porPersona?: { nombre?: string; edad?: number; sexo?: string; maternidad?: boolean }[];
+            destacado?: boolean;
+          } | null;
+        }[];
+      };
+      const cot = data as unknown as EditCot;
+      setNumeroEdicion(cot.numero);
+      setTipoCot(cot.tipo === "renovacion" ? "renovacion" : "nueva_poliza");
+      setCanal(cot.canal ?? null);
+      if (cot.clientes) {
+        setCliente({
+          id: cot.clientes.id,
+          nombre: cot.clientes.nombre,
+          apellido: cot.clientes.apellido ?? "",
+          telefono: cot.clientes.telefono ?? "",
+          email: cot.clientes.email ?? "",
+        });
+      }
+      const asg = [...(cot.cotizacion_asegurados ?? [])].sort((a, b) => a.orden - b.orden);
+      setGrupo((cot.grupo as Grupo) || "individual");
+      if (asg.length > 0) {
+        setAsegurados(
+          asg.map((x) => ({
+            nombre: x.nombre,
+            edad: String(x.edad),
+            sexo: x.sexo === "F" ? "F" : "M",
+          })),
+        );
+      }
+
+      const cobs = [...new Set(cot.cotizacion_planes.map((x) => Number(x.cobertura_monto)))].sort((a, b) => a - b);
+      if (cobs.length > 0) {
+        setMontos((prev) => [...new Set([...prev, ...cobs])].sort((a, b) => a - b));
+        setCoberturas(cobs.slice(0, MAX_COBERTURAS));
+      }
+
+      const planMap = new Map(planes.map((pl) => [pl.id, pl]));
+      const addonPorNombre = new Map(addonsCat.map((ad) => [ad.nombre.toLowerCase(), ad.id]));
+      const nextAddonsEmp: Record<string, string[]> = {};
+      const nextMatEmp: Record<string, number[]> = {};
+      const nextDedEl: Record<string, number> = {};
+      const nextDedMar: Record<string, number[]> = {};
+      const nextSel: string[] = [];
+      const nextDest: string[] = [];
+      const mujeresIdx = asg.map((x, idx) => ({ sexo: x.sexo, idx })).filter((x) => x.sexo === "F").map((x) => x.idx);
+
+      for (const cp of cot.cotizacion_planes) {
+        if (!cp.plan_id) continue;
+        const planObj = planMap.get(cp.plan_id);
+        if (!planObj) continue;
+        const empId = planObj.aseguradora.id;
+        const cob = Number(cp.cobertura_monto);
+        const ded = Number(cp.deducible);
+        const multi = esMercantilPanama(planObj.aseguradora.nombre);
+        const kCob = `${cp.plan_id}|${cob}`;
+        const clave = multi ? `${cp.plan_id}|${cob}|${ded}` : kCob;
+
+        if (!nextSel.includes(clave)) nextSel.push(clave);
+        if (cp.desglose?.destacado && !nextDest.includes(clave)) nextDest.push(clave);
+        if (multi) {
+          nextDedMar[kCob] = [...new Set([...(nextDedMar[kCob] ?? []), ded])];
+        } else {
+          nextDedEl[kCob] = ded;
+        }
+
+        const idsFromDesglose = (cp.desglose?.addons ?? [])
+          .map((x) => x.addon_id || (x.nombre ? addonPorNombre.get(x.nombre.toLowerCase()) : undefined))
+          .filter((x): x is string => Boolean(x));
+        const idsFromNames = (cp.addons ?? [])
+          .map((n) => addonPorNombre.get(n.toLowerCase()))
+          .filter((x): x is string => Boolean(x));
+        const ids = [...new Set([...idsFromDesglose, ...idsFromNames])];
+        nextAddonsEmp[empId] = [...new Set([...(nextAddonsEmp[empId] ?? []), ...ids])];
+
+        if (mujeresIdx.length >= 2 && cp.desglose?.porPersona) {
+          const tieneFlag = cp.desglose.porPersona.some((pp) => pp.maternidad !== undefined);
+          if (tieneFlag) {
+            const idxMat = cp.desglose.porPersona
+              .map((pp, idx) => (pp.maternidad ? idx : -1))
+              .filter((idx) => idx >= 0);
+            nextMatEmp[empId] = [...new Set([...(nextMatEmp[empId] ?? []), ...idxMat])];
+          } else if ((cp.addons ?? []).some((n) => /maternidad/i.test(n))) {
+            nextMatEmp[empId] = [...new Set([...(nextMatEmp[empId] ?? []), ...mujeresIdx])];
+          }
+        }
+      }
+
+      setAddonsEmpresa(nextAddonsEmp);
+      setMaternidadEmpresa(nextMatEmp);
+      setDedElegido(nextDedEl);
+      setDedMarcados(nextDedMar);
+      setSeleccion(nextSel);
+      setDestacadas(nextDest);
+      setPaso(4);
+      setCargandoEdicion(false);
+    })();
+  }, [editarId, catalogosListos, planes, addonsCat]);
 
   // Cliente precargado desde su ficha (?cliente=id)
   useEffect(() => {
@@ -442,7 +584,7 @@ export default function NuevaCotizacion() {
     if (!cliente) return;
     setGuardando(true);
     setMsg(null);
-    let cotizacionId: string | null = null;
+    let cotizacionId: string | null = editarId ?? null;
     try {
       let clienteId = cliente.id;
       if (!clienteId) {
@@ -460,13 +602,27 @@ export default function NuevaCotizacion() {
         clienteId = (r.data as { id: string }).id;
       }
 
-      const c = await supabase
-        .from("cotizaciones")
-        .insert({ cliente_id: clienteId, area: "salud", tipo: tipoCot, grupo, canal, estado: "borrador" })
-        .select("id")
-        .single();
-      if (c.error) throw new Error(c.error.message);
-      cotizacionId = (c.data as { id: string }).id;
+      if (editarId) {
+        const c = await supabase
+          .from("cotizaciones")
+          .update({ cliente_id: clienteId, tipo: tipoCot, grupo, canal })
+          .eq("id", editarId);
+        if (c.error) throw new Error(c.error.message);
+
+        const delA = await supabase.from("cotizacion_asegurados").delete().eq("cotizacion_id", editarId);
+        if (delA.error) throw new Error(delA.error.message);
+
+        const delP = await supabase.from("cotizacion_planes").delete().eq("cotizacion_id", editarId);
+        if (delP.error) throw new Error(delP.error.message);
+      } else {
+        const c = await supabase
+          .from("cotizaciones")
+          .insert({ cliente_id: clienteId, area: "salud", tipo: tipoCot, grupo, canal, estado: "borrador" })
+          .select("id")
+          .single();
+        if (c.error) throw new Error(c.error.message);
+        cotizacionId = (c.data as { id: string }).id;
+      }
 
       const a = await supabase.from("cotizacion_asegurados").insert(
         aseguradosCalc.map((x, i) => ({
@@ -508,7 +664,7 @@ export default function NuevaCotizacion() {
 
       navigate(`/cotizaciones/${cotizacionId}`);
     } catch (e) {
-      if (cotizacionId) await supabase.from("cotizaciones").delete().eq("id", cotizacionId);
+      if (!editarId && cotizacionId) await supabase.from("cotizaciones").delete().eq("id", cotizacionId);
       setMsg({ tipo: "error", texto: e instanceof Error ? e.message : String(e) });
       setGuardando(false);
     }
@@ -516,28 +672,59 @@ export default function NuevaCotizacion() {
 
   const tarjeta = "mx-auto w-full max-w-3xl space-y-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-6";
 
+  if (cargandoEdicion) {
+    return <p className="py-12 text-center text-zinc-400">Cargando cotización…</p>;
+  }
+
   return (
     <div className="space-y-6">
       <div className="mx-auto max-w-3xl">
-        <h1 className="text-3xl font-bold">Nueva Cotización</h1>
-        <p className="text-sm text-zinc-400">Completa los datos para generar la cotización.</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="text-3xl font-bold">
+              {esEdicion ? `Editar Cotización ${numeroEdicion ? `#${numeroEdicion}` : ""}` : "Nueva Cotización"}
+            </h1>
+            <p className="text-sm text-zinc-400">
+              {esEdicion
+                ? "Modifica los datos, asegurados o planes y guarda los cambios."
+                : "Completa los datos para generar la cotización."}
+            </p>
+          </div>
+          {esEdicion && (
+            <Link to={`/cotizaciones/${editarId}`} className="text-sm text-zinc-400 hover:text-zinc-100">
+              ← Volver a la cotización
+            </Link>
+          )}
+        </div>
         <ol className="mt-4 flex items-center justify-between gap-2">
           {PASOS.map((nombre, i) => {
             const n = i + 1;
             const hecho = n < paso;
+            const puedeIr =
+              esEdicion &&
+              (n <= 2 ||
+                (Boolean(cliente?.nombre.trim()) &&
+                  (n <= 3 || (edadesValidas && cantidadValida && (n <= 4 || elegidas.length > 0)))));
             return (
               <li key={nombre} className="flex flex-1 flex-col items-center gap-1 text-xs">
-                <span
+                <button
+                  type="button"
+                  disabled={!puedeIr}
+                  onClick={() => {
+                    if (!puedeIr) return;
+                    setMsg(null);
+                    setPaso(n);
+                  }}
                   className={`flex h-8 w-8 items-center justify-center rounded-full border ${
                     n === paso
                       ? "border-zinc-100 bg-zinc-100 text-zinc-900"
                       : hecho
                         ? "border-indigo-400 bg-indigo-500/30 text-indigo-200"
                         : "border-zinc-700 text-zinc-500"
-                  }`}
+                  } ${puedeIr ? "cursor-pointer hover:opacity-85" : "cursor-default"}`}
                 >
                   {hecho ? "✓" : n}
-                </span>
+                </button>
                 <span className={n === paso ? "text-zinc-100" : "hidden text-zinc-500 sm:inline"}>{nombre}</span>
               </li>
             );
@@ -1166,7 +1353,7 @@ export default function NuevaCotizacion() {
             <div className="flex items-center gap-3">
               <span className="text-sm text-zinc-400">{empresasElegidas.size} de {MAX_EMPRESAS} empresas · {elegidas.length} opciones</span>
               <Boton onClick={avanzar} disabled={elegidas.length === 0}>
-                Generar cotización →
+                {esEdicion ? "Revisar y guardar →" : "Generar cotización →"}
               </Boton>
             </div>
           </div>
@@ -1263,7 +1450,7 @@ export default function NuevaCotizacion() {
               ← Volver
             </Boton>
             <Boton className="flex-1 py-3" onClick={guardar} disabled={guardando}>
-              {guardando ? "Guardando…" : "Guardar cotización"}
+              {guardando ? "Guardando…" : esEdicion ? "Guardar cambios" : "Guardar cotización"}
             </Boton>
           </div>
         </div>
